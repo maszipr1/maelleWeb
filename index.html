@@ -2308,6 +2308,15 @@
       '</svg>';
     }
 
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
     function formatARS(num) {
       return '$' + Math.round(num).toLocaleString('es-AR');
     }
@@ -2422,7 +2431,7 @@
     }
 
     function addEventPack(name, price) {
-      const id = 'evt-' + name.toLowerCase().replace(/\s+/g, '-');
+      const id = 'evt-' + name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
       const existing = cart.find(function(item) { return item.id === id; });
       if (existing) {
         existing.qty += 1;
@@ -2581,7 +2590,7 @@
         return (
           '<div class="cart-item">' +
             '<div class="cart-item-info">' +
-              '<h4>' + item.name + '</h4>' +
+              '<h4>' + escapeHtml(item.name) + '</h4>' +
               '<span>' + formatARS(item.price) + ' c/u · Subtotal: <strong>' + formatARS(item.price * item.qty) + '</strong></span>' +
             '</div>' +
             '<div class="qty-controls">' +
@@ -2609,8 +2618,9 @@
       const monthsShort = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
 
       const minOffsetDays = now.getHours() >= 18 ? 2 : 1;
-      let html = '';
-      let firstAvailableSet = false;
+      const days = [];
+      let hasValidSelection = false;
+      let firstAvailableLabel = '';
 
       for (let offset = 0; offset < 16; offset++) {
         const d = new Date(now);
@@ -2620,28 +2630,26 @@
         const mon = monthsShort[d.getMonth()];
         const fullLabel = dow + ' ' + num + '/' + (d.getMonth() + 1) + '/' + d.getFullYear();
         const disabled = offset < minOffsetDays;
-
-        let isSelected = false;
-        if (!disabled && !firstAvailableSet) {
-          if (!selectedDateLabel) {
-            selectedDateLabel = fullLabel;
-          }
-          if (selectedDateLabel === fullLabel) {
-            isSelected = true;
-          }
-          firstAvailableSet = true;
-        } else if (!disabled && selectedDateLabel === fullLabel) {
-          isSelected = true;
-        }
-
-        html +=
-          '<button type="button" class="cal-day-btn ' + (isSelected ? 'selected' : '') + '"' +
-            ' data-date="' + fullLabel + '" ' + (disabled ? 'disabled title="Requiere 24 hs de anticipación"' : '') + '>' +
-            '<span class="cal-dow">' + dow + '</span>' +
-            '<span class="cal-num">' + num + '</span>' +
-            '<span class="cal-mon">' + mon + '</span>' +
-          '</button>';
+        if (!disabled && !firstAvailableLabel) firstAvailableLabel = fullLabel;
+        if (!disabled && selectedDateLabel === fullLabel) hasValidSelection = true;
+        days.push({ dow: dow, num: num, mon: mon, fullLabel: fullLabel, disabled: disabled });
       }
+
+      if (!hasValidSelection) {
+        selectedDateLabel = firstAvailableLabel;
+      }
+
+      const html = days.map(function(day) {
+        const isSelected = !day.disabled && selectedDateLabel === day.fullLabel;
+        return (
+          '<button type="button" class="cal-day-btn ' + (isSelected ? 'selected' : '') + '"' +
+            ' data-date="' + day.fullLabel + '" ' + (day.disabled ? 'disabled title="Requiere 24 hs de anticipación"' : '') + '>' +
+            '<span class="cal-dow">' + day.dow + '</span>' +
+            '<span class="cal-num">' + day.num + '</span>' +
+            '<span class="cal-mon">' + day.mon + '</span>' +
+          '</button>'
+        );
+      }).join('');
 
       strip.innerHTML = html;
 
@@ -2773,6 +2781,11 @@
       const notes = document.getElementById('custNotes').value.trim();
       const errBox = document.getElementById('cartErrorMsg');
 
+      if (!cart.length) {
+        errBox.textContent = 'Tu pedido está vacío. Agregá al menos un producto.';
+        errBox.style.display = 'block';
+        return;
+      }
       if (!name) {
         errBox.textContent = 'Por favor ingresá tu nombre y apellido.';
         errBox.style.display = 'block';
@@ -2817,11 +2830,11 @@
       const waUrl = 'https://wa.me/' + PAYMENT_CONFIG.whatsappPhone + '?text=' + encodeURIComponent(waMessage);
 
       document.getElementById('confirmSummaryText').innerHTML =
-        '<strong>Cliente:</strong> ' + name + '<br>' +
-        '<strong>Entrega:</strong> ' + selectedDateLabel + ' · ' + selectedSlot + '<br>' +
-        '<strong>Zona:</strong> ' + selectedZone + (address ? ' — ' + address : '') + '<br>' +
-        '<strong>Medio de pago:</strong> ' + paymentLabel + '<br>' +
-        '<strong>Total:</strong> ' + formatARS(total);
+        '<strong>Cliente:</strong> ' + escapeHtml(name) + '<br>' +
+        '<strong>Entrega:</strong> ' + escapeHtml(selectedDateLabel) + ' · ' + escapeHtml(selectedSlot) + '<br>' +
+        '<strong>Zona:</strong> ' + escapeHtml(selectedZone) + (address ? ' — ' + escapeHtml(address) : '') + '<br>' +
+        '<strong>Medio de pago:</strong> ' + escapeHtml(paymentLabel) + '<br>' +
+        '<strong>Total:</strong> ' + escapeHtml(formatARS(total));
 
       const directPayLink = document.getElementById('directPayLink');
       directPayLink.href = PAYMENT_CONFIG.mercadoPagoCheckoutUrl;
@@ -2879,8 +2892,10 @@
       const a = document.createElement('a');
       a.href = url;
       a.download = 'Maelle-Pasteleria-Propuesta-Eventos.txt';
+      document.body.appendChild(a);
       a.click();
-      URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+      setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
       showToast('Propuesta de Eventos descargada');
     }
 
@@ -2910,7 +2925,26 @@
       document.getElementById('navLinks').classList.toggle('open');
     });
 
+    function initLogoFallbacks() {
+      document.querySelectorAll('img.nav-logo-img, img.hero-logo-img, img.taller-logo-img, img.footer-logo-img').forEach(function(img) {
+        if (img.complete && img.naturalWidth === 0) {
+          img.style.display = 'none';
+          if (img.nextElementSibling && img.nextElementSibling.style && img.nextElementSibling.style.display === 'none') {
+            img.nextElementSibling.style.display = img.classList.contains('nav-logo-img') ? 'inline-block' : 'block';
+          }
+        }
+      });
+    }
+
+    document.querySelectorAll('#navLinks a').forEach(function(link) {
+      link.addEventListener('click', function() {
+        document.getElementById('navLinks').classList.remove('open');
+      });
+    });
+
     // Inicialización
+    initLogoFallbacks();
+    window.addEventListener('load', initLogoFallbacks);
     renderProducts();
     updateCartUI();
     buildRealtimeCalendar();
